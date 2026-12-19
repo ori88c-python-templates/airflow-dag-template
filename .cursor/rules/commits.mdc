@@ -1,0 +1,36 @@
+---
+description: Commit titles use a prefix, stay within 75 characters, and name one change
+alwaysApply: false
+---
+
+# Commits
+
+The title is one line, at most 75 characters, including the prefix. It starts with one of these prefixes and a space:
+
+- `feat:` a capability a user of the template can call
+- `fix:` a defect. This is the common spelling of bugfix. Do not also use `bugfix:`
+- `refactor:` a structure change that keeps behavior
+- `chore:` tooling, dependencies, or repo housekeeping
+- `docs:` documentation only, including rules and README files
+- `test:` tests only
+- `ci:` GitHub Actions or other CI config
+
+Write the title in the imperative mood, with no trailing period. Name the change a reader can see in `git log`.
+
+```text
+# BAD - the title does not say which defect
+fix: addressing bugs in the uploader
+
+# GOOD - the title names the defect
+fix: raw object key uses the default repository
+```
+
+## One change
+
+One commit, one responsibility. Do not write `feat: X and Y`. Split the work into commits that each build and tell one story.
+
+The exception is a set of edits that cannot be committed apart because one does not build, or does not pass tests, without the other. The title then names that one coupled change, not a list of topics.
+
+A group of defects is one commit only when they are the same defect in several call sites. Otherwise each defect is its own `fix:` commit.
+
+A commit body is optional. When a body is useful, it says why, and it stays out of the 75-character title.

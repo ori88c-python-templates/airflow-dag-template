@@ -1,0 +1,42 @@
+---
+description: Module filenames name the concept, readable without their directory
+globs: src/**/*.py
+alwaysApply: false
+---
+
+# File naming
+
+A filename must identify what is in the file on its own, without the directory as context. Grep
+output, tracebacks and editor tabs all show the basename alone, and a tree full of `service.py`,
+`client.py` and `config.py` is unreadable in all three.
+
+```
+GOOD  services/github/github_adapter.py     logger/log_manager.py
+BAD   services/github/adapter.py            logger/manager.py
+```
+
+- `snake_case`. A hyphenated module cannot be imported.
+- Repeat the concept even when the directory already states it. The redundancy costs nothing and
+  the basename has to stand alone.
+- No catch-all modules: `utils.py`, `helpers.py`, `common.py`, `misc.py`. If nothing more specific
+  fits, the contents do not belong together.
+- One primary export, named after the file: `log_manager.py` exports `LogManager`,
+  `cancel_on_sigterm.py` exports `cancel_on_sigterm`.
+
+## Directory layout
+
+Clients, services, and models keep a subdirectory per resource or domain from the start. A
+client is `clients/<resource>/<resource>_client.py` (`clients/github/github_client.py`). A
+use case is `*_service.py` / `*_adapter.py` / `*_writer.py` plus `*_errors.py`. A domain
+accumulates schemas (`models/github/github_issue_info.py`). Nesting never shortens a
+filename. The basename still has to stand alone.
+
+`logger/` and `distribution/` stay flat: sibling modules, one concept each. Nest one only when a
+single concept grows a second module.
+
+`config/`, `lifecycle/`, `state/`, and `task_runner/` nest one package per DAG. Shared modules
+(`airflow_task_settings.py`, `lifecycle_manager.py`, `environment.py`) stay at the package root. A
+per-task filename repeats the DAG name (`github_issues_fetch_task_runner.py`) so the
+basename stands alone. The class name stays short (`FetchTaskRunner`) and is only imported
+through that DAG's package. The state module is the exception to one-export-per-file: it holds
+that task's clients, services, and state dataclasses together.

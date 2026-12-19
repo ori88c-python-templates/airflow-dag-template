@@ -1,0 +1,32 @@
+---
+description: A fixed-length tuple used as a record is a NamedTuple or a frozen dataclass
+globs: "**/*.py"
+alwaysApply: false
+---
+
+# Records
+
+A fixed-length tuple whose positions mean different things is a record. Name it. Two strings
+side by side do not say which is the bucket and which is the key.
+
+- `NamedTuple` when it is a value: fields only, compared and passed around, no behavior.
+  `GithubIssueInfo` is the example. A recorded upload of a bucket and a key is this.
+- `@dataclass(frozen=True, slots=True)` when the object is a collaborator or has behavior.
+  The task state classes are this.
+
+A homogeneous sequence stays a tuple: `tuple[str, ...]`, `owned_env_prefixes`, `labels`. A tuple
+also stays when an external API requires that exact shape, such as `sys.exc_info()`.
+
+```python
+# BAD - the positions are unnamed
+self.uploads: list[tuple[str, str]] = []
+self.uploads.append((bucket, key))
+
+# GOOD - a value record
+class _Upload(NamedTuple):
+    bucket: str
+    key: str
+
+self.uploads: list[_Upload] = []
+self.uploads.append(_Upload(bucket, key))
+```

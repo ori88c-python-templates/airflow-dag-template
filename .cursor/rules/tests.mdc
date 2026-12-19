@@ -1,0 +1,40 @@
+---
+description: Test boundaries, readable test bodies, fixture ownership, and process isolation
+globs: tests/**/*.py
+alwaysApply: false
+---
+
+# Tests
+
+## Boundaries and layout
+
+- Unit tests are offline and inject their dependencies. Integration tests exercise a client or another component against a real dependency. E2e tests drive a whole workflow through its normal entry point and verify observable outcomes.
+- Put tests in `tests/unit/`, `tests/integration/`, or `tests/e2e/`. Mirror `src/app/` by package and component; split files by behavior. `tests/conftest.py` marks integration and e2e tests by tree.
+
+## Keep the behavior visible
+
+- Name the test for the guarantee it checks. Keep small scenario inputs, the action under test, and the success assertions visible in the body. Use named helpers for mechanical work such as parsing or deriving a key. Never run the action under test in fixture setup or hide it and its assertions in a catch-all helper.
+- Assert observable results. For an orchestrator whose behavior is the calls it makes, inject collaborators and assert their order and arguments. Task-runner tests use the runner's services dataclass with `AsyncMock(spec=...)` collaborators.
+
+```python
+# Before: the action and assertions are hidden.
+run_with_temp_db_and_check_everything()
+
+# After: fixtures provide the workspace and started reader.
+run = run_dag_test(airflow_workspace)
+assert run.state == "success"
+assert read_report(s3_reader, run.run_id) == expected_rows
+```
+
+## Own setup and cleanup
+
+- Put shared fixtures in the nearest `conftest.py` used by their consumers. Request mutable fixtures explicitly and scope them to a function by default. Never start an external service in an autouse fixture. Share expensive infrastructure only when safe; give each test fresh data or a namespace on that infrastructure.
+- Pair acquisition with cleanup in the fixture, including partial setup and failed assertions. Protect a start that can partially acquire resources with `try/finally` or an exit stack. Use a named context manager if the lifetime must be shorter than the test. Use async fixtures or async context managers only when setup or cleanup actually needs to await.
+- Do not use `monkeypatch`, `unittest.mock.patch`, or replace production module or instance attributes. Inject config, streams, or collaborators. Do not patch around a missing dependency seam.
+- Use `tests/load_task_config.py` to load task config from an explicit test env file; never call `FetchTaskConfig()` or `AggregateTaskConfig()` in a test. Read log buffers with `tests/log_records.py`. Test failed closes through `close_resource` and a test-built `LifecycleManager`.
+
+## Isolate process-wide state
+
+- If a workflow needs a different environment or working directory before import, or installs hooks that would affect pytest, run it in a child process. Give the child its own config and working directory, bound its runtime, and show its output on failure. Return structured results separately from logs.
+- Lifecycle tests that only enter a task context pass `install_process_logging=False`. Tests that specifically exercise process hooks must restore them. The unit DAG-definition test defers Airflow imports and resets structlog after checking the graph.
+- See `tests/e2e/dags/github_issues_dag/test_happy_path.py`: fixtures prepare the workspace; the test explicitly calls the isolated `DAG.test()` runner and checks both reports. It shares the session MinIO server with integration but gives the DAG fresh buckets to create.

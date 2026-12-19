@@ -1,0 +1,37 @@
+---
+description: Zero global state. Each task's factory is the composition root.
+alwaysApply: true
+---
+
+# Invariants
+
+There is no `main.py`. An Airflow task is the entry point. A task that needs the DagRun id reads it in the DAG module and passes it to the factory. Any other task body stays the factory and `run()`:
+
+```python
+async with create_fetch_task_runner(dag_run_id=_require_dag_run_id()) as task_runner:
+    return await task_runner.run()
+```
+
+The factory builds that task's config, then a `LifecycleManager`. The manager builds state, starts resources, yields the runner, and tears resources down. Business logic never goes in the DAG file: it goes into a service, and its order into that task's `run()`.
+
+In `src/app/` except `lifecycle/`: never construct a task config, a client, a service, a task runner, or a `LogManager`. Declare them on `__init__`. DAG modules call the factories only. They do not construct config, clients, or `LifecycleManager`.
+
+Each task has its own clients, services, and state, declared together in one state module. The runner's constructor takes that task's services and a logger. It does not receive clients, and it does not receive another task's services.
+
+No module-level I/O objects or `structlog.configure()`. The task factory installs `sys.excepthook` and appends a stdlib handler before the context. It does not remove handlers already on the root and it does not change the root level. The context itself scopes only SIGTERM cancellation and the asyncio exception handler.
+
+`LifecycleManager.__init__` does not gain a parameter per setting. A deployment value belongs on its config model. The constructor seams that are not settings are the log `stream` and the callbacks. `LogManager` requires that stream and does not default it. When the factory omits it, `LifecycleManager` passes `sys.stdout.buffer`. A client test double, such as the GitHub SDK, is closed over by that task's factory.
+
+Adding a DAG or a task follows `.cursor/rules/dags.mdc`.
+
+```python
+# BAD - the service constructs its dependency
+class GithubAdapter:
+    def __init__(self, config: GithubIssuesConfig) -> None:
+        self._github = GithubClient(config)
+
+# GOOD - injected
+class GithubAdapter:
+    def __init__(self, github_client: GithubClient) -> None:
+        self._github_client = github_client
+```

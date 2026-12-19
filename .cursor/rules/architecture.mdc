@@ -1,0 +1,62 @@
+---
+description: Orchestrator, services, clients; imports point down, the import graph is a DAG
+globs: src/**/*.py
+alwaysApply: false
+---
+
+# Architecture
+
+## Layers
+
+Imports point down, never up.
+
+```
+dags/                   DAG declaration    async with factory; await task_runner.run()
+   |
+lifecycle/              Composition        builds and starts task state, yields the runner, tears down
+   |
+task_runner/            Orchestration      which of this task's services run, in which order
+   |
+state/                  Task state         one file per task: clients, services, state
+   |
+services/               Service            business logic
+   |
+clients/                Data access        databases, queues, external APIs, SDKs
+```
+
+A task runner calls a service; a service calls a client. The runner receives that task's services only. A client knows nothing above it — a client importing a service, or reading task state, is the canonical violation.
+
+`clients/` and `services/` are reusable implementations. Which of them a task holds is declared only in that task's state file. There is no shared clients or services bag.
+
+`lifecycle/` is the composition root and is the one package allowed to import every layer below `dags/`. `state/` sits below `task_runner/` so the runner can import its services type without importing `lifecycle/`. `models/`, `config/`, `logger/` and `distribution/` are cross-cutting: any layer may import them, they import no layer. `distribution/` sits below `logger/` because `ProcessIdentity` calls `installed_app_version`
+when `app_version` is omitted; `LogManager` only stamps the string. The task factory builds
+`ProcessIdentity` with `env`, `dag_id`, and `airflow_task`. `PACKAGE_NAME` in
+`config/app_consts.py` is the default GitHub user agent, not a log field.
+
+Check the direction before adding an import. If a lower layer needs something from a higher one, the design is wrong: move the shared piece down, or pass it in through the constructor.
+
+## SDK context managers
+
+Some SDKs only keep their connection open inside ``async with client``. Do not put that block inside ``start()``: leaving ``start`` would close it before the run. Enter it with ``AsyncExitStack.enter_async_context`` in ``start``, and ``aclose`` the stack in ``stop``. An empty stack closes nothing, so ``stop`` stays safe when ``start`` never ran.
+
+## Loose coupling
+
+Services do not call each other. The task runner passes one service's result to the next. The shared type lives in `models/`.
+
+## Cycles
+
+Never break a cycle with a function-local or `TYPE_CHECKING` import — both hide the problem.
+
+The import graph must stay a DAG. Python tolerates cycles; this codebase does not. `uv run lint-imports` enforces this from the contracts in `pyproject.toml`. It only sees directory-sized layers: two modules in the same package that import each other still pass it and are still a cycle. Packages listed with `|` on one layer are siblings it checks against each other. Everything else at one level is the developer's job — move the shared type down, or inject the dependency from the composition root.
+
+DAG modules may import their task factories, id constants from `app.config.<dag>`, and an XCom model from `app.models`. They must not import `LifecycleManager`, `close_resource`, `task_runner`, `state`, `services`, `clients`, `logger`, or `distribution` (`allow_indirect_imports` on that contract: the factory's own imports are the factory's). Only `dags/` may import `airflow`.
+
+## Public barrels
+
+A package's `__init__.py` re-exports the public types that package defines, so callers write `from app.services import GithubAdapter` rather than a leaf path. It does not re-export a type or constant defined in a lower layer. That would let a higher layer import the name without naming the layer that owns it, and the name would look as if it lived in the wrong layer. The caller imports the defining package. A per-DAG package exports its own factories, not another layer's constants or models.
+
+Modules *inside* that package still import siblings by module path (`from app.state.github_issues.github_issues_fetch_task_state import FetchTaskState`). Importing the package from one of its own modules is a cycle: the `__init__` is already loading that module.
+
+When you add a type, decide in the same change whether it belongs on that package's `__all__`. Barrel what other packages import. Leave internals, `_`-prefixed names, and implementation details off. The package `__init__.py` `__all__` is the source of truth.
+
+Per-DAG types are exported from `app.<layer>.<dag_name>`, not from the top-level layer barrel. A later `GithubAdapter` that is only imported as `from app.services.github.github_adapter import GithubAdapter` is an incomplete addition: `app.services` must re-export it too.

@@ -1,0 +1,207 @@
+[project]
+name = "airflow-dag-template"
+version = "1.0.0"
+description = "A production template for Airflow DAGs with dependency injection, zero global state, and one composition root per task. Each task keeps its business logic in its own runner, so the DAG stays a declarative contract. Structured JSON logging, typed config, and unit, integration, and e2e tests are included from day one."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+dependencies = [
+    "aiofiles~=25.1.0",
+    "apache-airflow~=3.4.1",
+    "boto3~=1.45.5",
+    "duckdb~=2.0.1",
+    "githubkit~=0.18.0",
+    "hishel[async,httpx2]~=2.1.0",
+    "httpx2~=2.18.1",
+    "pydantic~=2.14.4",
+    "pydantic-settings~=2.16.4",
+    "structlog~=26.1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/ori88c-python-templates/airflow-dag-template"
+Repository = "https://github.com/ori88c-python-templates/airflow-dag-template"
+Issues = "https://github.com/ori88c-python-templates/airflow-dag-template/issues"
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[s3]>=1.45.5",
+    "import-linter~=2.17.0",
+    "pre-commit~=4.7.0",
+    "pyright~=1.1.414",
+    "pytest~=9.2.0",
+    "pytest-asyncio~=1.5.0",
+    "ruff~=0.17.7",
+    "testcontainers[minio]~=4.15.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "app"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/integration", "tests/e2e"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: a client or one task factory against MinIO",
+    "e2e: one DAG.test() happy path against live GitHub and MinIO",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+# target-version is inferred from project.requires-python.
+
+[tool.ruff.format]
+quote-style = "double"
+docstring-code-format = true
+
+[tool.ruff.lint]
+select = [
+    "F", "E", "W",        # pyflakes, pycodestyle
+    "I",                  # isort
+    "N",                  # pep8-naming
+    "D",                  # pydocstyle
+    "UP",                 # pyupgrade
+    "ANN",                # flake8-annotations
+    "S",                  # flake8-bandit
+    "B",                  # flake8-bugbear
+    "A",                  # flake8-builtins
+    "C4",                 # flake8-comprehensions
+    "DTZ",                # flake8-datetimez
+    "T20",                # flake8-print
+    "PT",                 # flake8-pytest-style
+    "RET", "SIM", "ARG",  # returns, simplify, unused arguments
+    "PTH",                # use pathlib
+    "ERA",                # commented-out code
+    "PL", "TRY", "RUF",
+]
+# Deliberately not selected: Q and COM conflict with the formatter; TC moves annotations into
+# TYPE_CHECKING blocks, which breaks Pydantic's runtime evaluation of them; EM forces every
+# exception message into a temporary variable.
+ignore = [
+    "ANN401",  # Any is legitimate for **kwargs forwarded to json.dumps
+    "TRY003",  # long, specific exception messages are worth more than the rule
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+# Config models use ALL_CAPS members by convention, including assembled-DSN properties.
+"src/app/config/**/*.py" = ["N802"]
+# Tests assert, shell out to a real interpreter, compare against literals, raise inline to
+# produce a genuine traceback rather than abstracting the raise away (TRY301), and pass
+# fake tokens into constructors (S106).
+"tests/**/*.py" = ["S101", "S106", "S603", "PLR2004", "TRY301"]
+
+[tool.pyright]
+pythonVersion = "3.14"
+include = ["src", "tests"]
+# "." puts the repo root on the path so the `tests` package resolves; "src" does the same for `app`.
+extraPaths = ["src", "."]
+venvPath = "."
+venv = ".venv"
+# Strict applies to tests too. Relaxing them to "standard" was the plan, but an
+# executionEnvironments block cannot override typeCheckingMode, and the tests pass strict as
+# written, so the exemption would buy nothing.
+typeCheckingMode = "strict"
+reportMissingTypeStubs = true
+
+[tool.importlinter]
+root_package = "app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "The app is a one-directional stack"
+type = "layers"
+exhaustive = true
+containers = ["app"]
+layers = [
+    "dags",                   # DAG declarations call task factories only
+    "lifecycle",              # composition root, builds every layer below
+    "task_runner",            # one runner per task, receives that task's services only
+    "state",                  # per-task clients, services, and state
+    "services",               # business logic
+    "clients",                # data access
+    "models",                 # cross-cutting, depend on nothing
+    "logger",                 # cross-cutting
+    "distribution",           # installed dist that provides app; logger stamps the version
+    "config",
+]
+
+[[tool.importlinter.contracts]]
+name = "DAG modules do not reach below the task factories"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["app.dags"]
+forbidden_modules = [
+    "app.task_runner",
+    "app.state",
+    "app.services",
+    "app.clients",
+    "app.logger",
+    "app.distribution",
+    "app.lifecycle.lifecycle_manager",
+    "app.lifecycle.close_resource",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only DAG modules import Airflow"
+type = "forbidden"
+source_modules = [
+    "app.lifecycle",
+    "app.task_runner",
+    "app.state",
+    "app.services",
+    "app.clients",
+    "app.config",
+    "app.models",
+    "app.logger",
+    "app.distribution",
+]
+forbidden_modules = ["airflow"]
+
+[[tool.importlinter.contracts]]
+name = "GitHub-issues task lifecycles do not import each other"
+type = "independence"
+modules = [
+    "app.lifecycle.github_issues.github_issues_create_buckets_task_lifecycle",
+    "app.lifecycle.github_issues.github_issues_fetch_task_lifecycle",
+    "app.lifecycle.github_issues.github_issues_aggregate_task_lifecycle",
+]
+
+[[tool.importlinter.contracts]]
+name = "GitHub-issues task runners do not import each other"
+type = "independence"
+modules = [
+    "app.task_runner.github_issues.github_issues_create_buckets_task_runner",
+    "app.task_runner.github_issues.github_issues_fetch_task_runner",
+    "app.task_runner.github_issues.github_issues_aggregate_task_runner",
+]
+
+[[tool.importlinter.contracts]]
+name = "GitHub-issues task states do not import each other"
+type = "independence"
+modules = [
+    "app.state.github_issues.github_issues_create_buckets_task_state",
+    "app.state.github_issues.github_issues_fetch_task_state",
+    "app.state.github_issues.github_issues_aggregate_task_state",
+]
+
+[[tool.importlinter.contracts]]
+name = "GitHub-issues task configs do not import each other"
+type = "independence"
+modules = [
+    "app.config.github_issues.github_issues_create_buckets_task_config",
+    "app.config.github_issues.github_issues_fetch_task_config",
+    "app.config.github_issues.github_issues_aggregate_task_config",
+]

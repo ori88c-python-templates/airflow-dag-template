@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+          save-cache: false
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: ruff check
+        run: uv run ruff check .
+
+      - name: ruff format
+        run: uv run ruff format --check .
+
+      - name: pyright
+        run: uv run pyright
+
+      - name: lint-imports
+        run: uv run lint-imports
+
+  test:
+    name: Test / ${{ matrix.category }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - category: unit
+            paths: tests/unit
+          - category: integration
+            paths: tests/integration
+          - category: e2e
+            paths: tests/e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+          save-cache: false
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: pytest
+        env:
+          GITHUB_ISSUES__TOKEN: ${{ matrix.category == 'e2e' && secrets.GITHUB_TOKEN || '' }}
+        run: uv run pytest ${{ matrix.paths }} --tb=short -v
+
+  image:
+    name: Image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: docker build
+        run: docker build -t airflow-dag-template:ci .
+
+      - name: default image runs the workload as app
+        run: |
+          image_config=$(docker image inspect --format '{{json .Config.User}} {{json .Config.Entrypoint}} {{json .Config.Cmd}}' airflow-dag-template:ci)
+          test "$image_config" = '"app" ["dumb-init","--"] ["python","-m","airflow.sdk.execution_time.execute_workload"]'
+
+      - name: package imports
+        run: docker run --rm airflow-dag-template:ci python -c "import app.dags.github_issues_dag"
+
+      - name: workload entry requires a payload
+        run: |
+          set +e
+          docker run --rm airflow-dag-template:ci
+          code=$?
+          set -e
+          test "$code" -eq 2

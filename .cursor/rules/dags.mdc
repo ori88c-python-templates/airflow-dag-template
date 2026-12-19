@@ -1,0 +1,66 @@
+---
+description: What adding a DAG or a task requires, and where each piece goes
+globs: src/app/**/*.py
+alwaysApply: false
+---
+
+# DAGs and tasks
+
+One DAG per module: `dags/<dag_name>_dag.py`. `dags/__init__.py` defines no DAG and does not import the modules. A task body is the factory and `await task_runner.run()`. A task that publishes a value uses `return await task_runner.run()`. A task that needs the DagRun id reads it with `get_current_context()` in the DAG module and passes `dag_run_id` to its factory. No config construction, no clients, no Airflow Variables, no `LifecycleManager`.
+
+Import `dag`, `task`, and, when the body needs the DagRun id, `get_current_context` from `airflow.sdk`. No other layer imports `airflow`. The DAG may import its task id constants from `app.config.<dag>` and an XCom model from `app.models`. It does not import `task_runner`, `state`, `services`, `clients`, `logger`, or `distribution`.
+
+## A new task
+
+1. `config/<dag_name>/<dag_name>_<task>_task_config.py` — an `AirflowTaskSettings` subclass. Set `owned_env_prefixes` to the env prefixes it validates. `ENV` is always included. Nest resource models; do not inherit `BaseSettings` again.
+2. `state/<dag_name>/<dag_name>_<task>_task_state.py` — `<Task>Clients`, `<Task>Services`, and `<Task>State` in that one file. Clients are in startup order. Another task's clients and services do not appear here. An empty task still has the three dataclasses.
+3. `task_runner/<dag_name>/<dag_name>_<task>_task_runner.py` — `__init__(self, services, logger)`. `run()` orchestrates. It does not receive clients.
+4. `lifecycle/<dag_name>/<dag_name>_<task>_task_lifecycle.py` — callbacks plus `create_<task>_task_runner`. The factory builds the config when the caller omits it, then delegates to `LifecycleManager`. Test seams (`config`, `stream`, a client double) are keyword-only arguments on the factory.
+5. Add the task id constant beside the DAG's other ids, in `config/<dag_name>/`. Use it as
+   `@task(task_id=...)` in the DAG module, which imports it from `app.config.<dag>`. The task
+   factory imports the same constant and passes it to `LifecycleManager` with the dag id.
+   Register the task in the DAG module and set its edges there. An XCom type is imported from
+   `app.models`, not re-exported by the lifecycle package.
+6. Re-export from that DAG's package `__init__.py` only. Do not add the names to the top-level `app.lifecycle`, `app.task_runner`, `app.state`, or `app.config` barrels.
+7. Mirror the path under `tests/unit/`. When a second sibling module exists, add it to the import-linter independence contract for that package.
+8. Add `task_runner/<dag_name>/README.md`. The introduction says the DAG runs its tasks one
+   after another, and that a retry does not rerun earlier tasks. Each task is an `h3`. Under
+   it, a vertical text diagram lists that task's `run()` steps from top to bottom, one step
+   after the previous one has returned, in the same style as the architecture diagram in the
+   root README. A sentence under the diagram names the output. `task_runner/github_issues/README.md`
+   is the example. Do not copy those diagrams into the root README.
+9. Choose the image with `images.mdc`. A new task reuses `Dockerfile` at the repository root
+   unless the user explicitly kept one of its libraries out of the default image.
+
+Class names stay short (`FetchTaskRunner`) and are imported through the DAG package. Filenames include the DAG name so a tab or a traceback stands alone.
+
+Task lifecycle modules in one DAG do not import each other. Packages of different DAGs do not import each other. A shared client or service class lives in `clients/` or `services/` and is composed only by the state file of a task that uses it.
+
+## Do not share another task's modules
+
+A task does not import another task's runner, state, config, or lifecycle module. The ban is the same inside one DAG and across DAGs.
+
+```python
+# BAD - the fetch runner imports another task's runner
+from app.task_runner.github_issues import AggregateTaskRunner
+
+# BAD - the aggregate state module reuses the fetch task's state
+from app.state.github_issues import FetchTaskState
+
+class AggregateTaskState:
+    fetch_state: FetchTaskState
+```
+
+The same ban applies to `FetchTaskConfig` and `create_fetch_task_runner`. A client or service class that both tasks need stays in `clients/` or `services/`. Each task's own state file composes the instance it uses.
+
+Re-export a task type from `app.<layer>.<dag_name>` only.
+
+```python
+# BAD - the top-level barrel exports one DAG's runner
+# app/task_runner/__init__.py
+from app.task_runner.github_issues import FetchTaskRunner
+```
+
+When a second module exists in `config/<dag_name>/`, `state/<dag_name>/`, `lifecycle/<dag_name>/`, or `task_runner/<dag_name>/`, add it to that package's existing import-linter independence contract. Do not add a new contract type.
+
+`close_resource` logs a failed `stop` and continues. Teardown callbacks use it, in reverse startup order. `stop` is safe when `start` never ran.

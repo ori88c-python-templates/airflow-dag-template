@@ -1,0 +1,49 @@
+---
+description: When a task reuses the image and when a new Dockerfile is added
+globs: Dockerfile,docker/**/Dockerfile,pyproject.toml
+alwaysApply: false
+---
+
+# Images
+
+One package installs one image unless a library was explicitly kept out of it. Config, env vars a pod injects, CPU, memory, and the task id are not image contents. The pod sets those. The executor supplies the workload payload.
+
+## Default image
+
+`Dockerfile` at the repository root. The build context is the repository root. It installs the default dependencies from the lockfile with `--no-dev`. It does not copy `.env`.
+
+The runtime user is `app` with `HOME=/home/app` and `AIRFLOW_HOME=/home/app/airflow`. That home is writable. `/app/.venv` stays root-owned. A platform that wants logs on a volume mounts over `AIRFLOW_HOME`.
+
+```dockerfile
+ENTRYPOINT ["dumb-init", "--"]
+CMD ["python", "-m", "airflow.sdk.execution_time.execute_workload"]
+```
+
+`dumb-init` is PID 1 and forwards SIGTERM to Python. A run with no payload exits 2, because that module requires `--json-string` or `--json-path`. Do not put a task id in the command.
+
+## E2e target
+
+The same `Dockerfile` has an `e2e` stage that starts from `runtime`, installs the `dev`
+group, and copies `tests/`. `dumb-init` stays the entrypoint; `CMD` is `pytest -m e2e`.
+The stage runs as root so a mounted Docker socket works for Testcontainers. Build with
+`--target e2e` and run with the socket mounted plus
+`TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal`. See `tests/e2e/README.md`.
+
+## Reuse
+
+Reuse an image when its installed set already contains every import the task needs. Prefer the smallest such image. The root image is that set when the task needs no extra.
+
+## A new Dockerfile
+
+Add `docker/<extra>/Dockerfile` only when both are true:
+
+1. The user explicitly said the library must not be in the default image. Do not infer this from image size, CVEs, an apt package, or a different base image.
+2. That library is its own `[project.optional-dependencies]` extra, and no existing Dockerfile installs it.
+
+The new file installs the default dependencies plus that extra, and copies the same runtime: `dumb-init` as the entrypoint, the workload `CMD`, and the writable `AIRFLOW_HOME`. `<extra>` is the extra's name, never a task id. Two tasks that need the extra share the file. A task that needs two extras uses `docker/<a>+<b>/Dockerfile` with the names sorted. Build with `-f` and the repository root as context.
+
+```bash
+docker build -f docker/aggregation/Dockerfile .
+```
+
+Do not put a Dockerfile under `src/`. Do not add one because a task has its own config, because a pod injects env, because a pod requests different CPU or memory, or because the container command names a different task id. Do not split a library out of the default dependencies only to give one task a smaller image.

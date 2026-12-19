@@ -1,0 +1,167 @@
+---
+description: Local names, loops, conditions, lookups, and comments replaced by a name of at most five words
+globs: src/**/*.py,tests/**/*.py
+alwaysApply: false
+---
+
+# Local code
+
+A name states the hidden assumption: what a dict maps, which way a list is ordered, what a loop walks, and what a comment would have said. A nested loop becomes its own function. Filenames are `file-naming.mdc`.
+
+## Dicts
+
+An open-ended lookup is `<value>_by_<key>`. `_KIND_BY_DIR` in `ci_scripts` is this shape.
+
+```python
+# BAD - the key and the value are both hidden
+_OPENERS = {"members": "[[tool.uv.workspace]]"}
+mapped_names = packages_distributions()
+reverse = {name: set() for name in nodes}
+
+# GOOD
+opener_by_array = {"members": "[[tool.uv.workspace]]"}
+dist_names_by_import = packages_distributions()
+account_ids_by_tenant: dict[str, list[str]] = {}
+```
+
+Protocol and document dicts keep the contract name: HTTP `headers`, structlog `event_dict`, SQLAlchemy `connect_args`, a TOML table, an OpenAPI object, a JSON fixture, a process `env` overlay.
+
+## Sorted lists
+
+A named sorted collection ends in `asc_by_<field>` or `desc_by_<field>`.
+
+```python
+# BAD
+accounts = sorted(rows, key=lambda row: row.last_updated)
+
+# GOOD
+accounts_asc_by_last_updated = sorted(rows, key=lambda row: row.last_updated)
+```
+
+A one-shot comparison (`assert stars == sorted(stars, reverse=True)`) is not a named collection. When the next line returns the name, keep the assignment and mark that return `# noqa: RET504`.
+
+## For and async for
+
+The iterable in the header is a short name. Assign first when the header hides a sort, a filter, an await, a generator, or a chained call.
+
+```python
+# BAD
+for account in sorted(await fetch_accounts()):
+    ...
+
+# GOOD
+accounts_asc_by_name = sorted(await fetch_accounts())
+for account in accounts_asc_by_name:
+    ...
+
+accounts_generator = client.stream_accounts()
+async for account in accounts_generator:
+    ...
+```
+
+Keep `for account in accounts`, `for key, value in account_ids_by_tenant.items()`, a short helper (`iter_files(root)`), a two- or three-item tuple, and `enumerate(rows)`. An async iterable uses a `_generator` suffix.
+
+## Nested loops
+
+A `for` or `async for` directly inside another becomes a function that owns the inner loop. The outer loop calls that function.
+
+```python
+# BAD
+for account in accounts:
+    for identity in account.identities:
+        process(identity)
+
+# GOOD
+def _process_identities(account: Account) -> None:
+    for identity in account.identities:
+        process(identity)
+
+for account in accounts:
+    _process_identities(account)
+```
+
+## Long conditions
+
+A condition that joins several checks is assigned first. The name is the decision (`should_skip_login`, `is_ready`). The `if` uses that name.
+
+```python
+# BAD
+if token_expired and not has_refresh and user_is_locked:
+    ...
+
+# GOOD
+should_skip_login = token_expired and not has_refresh and user_is_locked
+if should_skip_login:
+    ...
+```
+
+## Check once
+
+A value used by both the condition and the body is bound once before the `if`. The lookup is not repeated inside the body.
+
+```python
+# BAD
+if account["client_id"]:
+    bind(account["client_id"])
+
+# GOOD
+client_id = account["client_id"]
+if client_id:
+    bind(client_id)
+```
+
+## One lookup per name
+
+Do not chain subscripts in a condition, a call, or another subscript. Bind each level first. The name says what that level holds. Two or three dimensions are the same rule.
+
+```python
+# BAD
+if candidate_identity in identities_by_account["account_A"]:
+    ...
+grant(permissions_by_identity_by_account[account_id][identity_id])
+
+# GOOD
+account_identities = identities_by_account["account_A"]
+if candidate_identity in account_identities:
+    ...
+
+permissions_by_identity = permissions_by_identity_by_account[account_id]
+permissions = permissions_by_identity[identity_id]
+grant(permissions)
+```
+
+## Names instead of comments
+
+If a name of at most five words can fully say what a comment was going to say, use the name and do not add the comment. One named collection per category, then a concatenation, replaces one collection with a comment marking each category.
+
+```python
+# BAD - comments are doing the naming
+credential_paths: Final = (
+    # Windows browser stores
+    r"C:\Users\Default\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+    r"C:\Users\Default\AppData\Roaming\Mozilla\Firefox\Profiles",
+    # Linux browser stores
+    "~/.config/google-chrome/Default/Login Data",
+    "~/.mozilla/firefox",
+    # macOS browser stores
+    "~/Library/Application Support/Google/Chrome/Default/Login Data",
+    "~/Library/Application Support/Firefox/Profiles",
+)
+
+# GOOD
+windows_browser_stores: Final = (
+    r"C:\Users\Default\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+    r"C:\Users\Default\AppData\Roaming\Mozilla\Firefox\Profiles",
+)
+linux_browser_stores: Final = (
+    "~/.config/google-chrome/Default/Login Data",
+    "~/.mozilla/firefox",
+)
+macos_browser_stores: Final = (
+    "~/Library/Application Support/Google/Chrome/Default/Login Data",
+    "~/Library/Application Support/Firefox/Profiles",
+)
+browser_credential_stores: Final = (
+    windows_browser_stores + linux_browser_stores + macos_browser_stores
+)
+```
